@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MIRROR GRID</title>
+<meta name="description" content="WebGPU kaleidoscope grid - カメラ撮影を万華鏡パターンに変換">
+<meta property="og:title" content="MIRROR GRID">
+<meta property="og:description" content="カメラで撮影した画像をWebGPUシェーダーで万華鏡パターンに変換し、グリッド状にタイル配置するインタラクティブWebアプリ">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://paul13131313.github.io/mirror-grid/">
+<meta property="og:image" content="https://paul13131313.github.io/mirror-grid/ogp.svg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="MIRROR GRID">
+<meta name="twitter:description" content="カメラ撮影→WebGPU万華鏡パターン×グリッド配置">
+<meta name="twitter:image" content="https://paul13131313.github.io/mirror-grid/ogp.svg">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔮</text></svg>">
+<style>
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  background: #0a0a0a;
+  color: #e0e0e0;
+  font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+  overflow-x: hidden;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  background: rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  z-index: 10;
+}
+
+header h1 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  color: #fff;
+}
+
+#captureBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+#captureBtn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+#captureBtn:active {
+  transform: scale(0.96);
+}
+
+.canvas-container {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+#gpuCanvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#cameraPreview {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  width: 160px;
+  height: 120px;
+  border-radius: 8px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  object-fit: cover;
+  z-index: 5;
+  background: #111;
+}
+
+.controls {
+  padding: 16px 20px;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(10px);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.control-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.control-label {
+  font-size: 11px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.5);
+  min-width: 70px;
+  flex-shrink: 0;
+}
+
+.btn-group {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.btn-group button {
+  padding: 6px 12px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  color: rgba(255, 255, 255, 0.6);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.btn-group button:hover {
+  border-color: rgba(255, 255, 255, 0.5);
+  color: #fff;
+}
+
+.btn-group button.active {
+  background: #fff;
+  color: #000;
+  border-color: #fff;
+}
+
+.slider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+}
+
+.slider-row input[type="range"] {
+  flex: 1;
+  height: 4px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 2px;
+  outline: none;
+}
+
+.slider-row input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  cursor: pointer;
+}
+
+.slider-value {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+  min-width: 32px;
+  text-align: right;
+}
+
+#resetBtn {
+  padding: 6px 14px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+  color: rgba(255, 255, 255, 0.5);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+  margin-left: auto;
+}
+
+#resetBtn:hover {
+  border-color: rgba(255, 255, 255, 0.4);
+  color: #fff;
+}
+
+#errorMsg {
+  position: fixed;
+  inset: 0;
+  background: #0a0a0a;
+  color: #e0e0e0;
+  font-family: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  text-align: center;
+  padding: 20px;
+  z-index: 100;
+}
+
+#errorMsg h2 { font-size: 18px; color: #fff; }
+#errorMsg p { font-size: 14px; color: rgba(255, 255, 255, 0.6); max-width: 400px; line-height: 1.6; }
+
+#app { display: flex; flex-direction: column; height: 100vh; }
+
+@media (max-width: 600px) {
+  header h1 { font-size: 13px; letter-spacing: 2px; }
+  #captureBtn { padding: 6px 12px; font-size: 12px; }
+  #cameraPreview { width: 120px; height: 90px; }
+  .control-label { min-width: 55px; font-size: 10px; }
+  .btn-group button { padding: 5px 8px; font-size: 11px; }
+  .controls { padding: 12px 14px; gap: 10px; }
+}
+</style>
+</head>
+<body>
+
+<div id="errorMsg" style="display:none;">
+  <h2>WebGPU 非対応</h2>
+  <p>このアプリはWebGPU対応ブラウザ（Chrome 113+）が必要です。Chromeの最新版をお試しください。</p>
+</div>
+
+<div id="app">
+  <header>
+    <h1>MIRROR GRID</h1>
+    <button id="captureBtn">📷 Capture</button>
+  </header>
+
+  <div class="canvas-container">
+    <canvas id="gpuCanvas"></canvas>
+    <video id="cameraPreview" autoplay playsinline muted></video>
+  </div>
+
+  <div class="controls">
+    <div class="control-row">
+      <span class="control-label">分割数</span>
+      <div class="btn-group" id="segmentBtns">
+        <button data-value="4">4</button>
+        <button data-value="6" class="active">6</button>
+        <button data-value="8">8</button>
+        <button data-value="12">12</button>
+        <button data-value="16">16</button>
+      </div>
+    </div>
+
+    <div class="control-row">
+      <span class="control-label">グリッド</span>
+      <div class="btn-group" id="gridBtns">
+        <button data-value="1">1×1</button>
+        <button data-value="2">2×2</button>
+        <button data-value="3" class="active">3×3</button>
+        <button data-value="4">4×4</button>
+        <button data-value="5">5×5</button>
+      </div>
+    </div>
+
+    <div class="control-row">
+      <span class="control-label">回転速度</span>
+      <div class="slider-row">
+        <input type="range" id="rotSpeed" min="0" max="2" step="0.05" value="0.3">
+        <span class="slider-value" id="rotSpeedVal">0.30</span>
+      </div>
+    </div>
+
+    <div class="control-row">
+      <span class="control-label">ズーム</span>
+      <div class="slider-row">
+        <input type="range" id="zoom" min="0.5" max="3" step="0.05" value="1">
+        <span class="slider-value" id="zoomVal">1.00</span>
+      </div>
+      <button id="resetBtn">🔄 リセット</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(async function() {
+  // WebGPU check
+  if (!navigator.gpu) {
+    document.getElementById('errorMsg').style.display = 'flex';
+    document.getElementById('app').style.display = 'none';
+    return;
+  }
+
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) {
+    document.getElementById('errorMsg').style.display = 'flex';
+    document.getElementById('app').style.display = 'none';
+    return;
+  }
+
+  const device = await adapter.requestDevice();
+  const canvas = document.getElementById('gpuCanvas');
+  const ctx = canvas.getContext('webgpu');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+
+  // --- State ---
+  let params = {
+    segments: 6,
+    rotation: 0,
+    zoom: 1.0,
+    gridSize: 3,
+    time: 0,
+    rotSpeed: 0.3,
+    aspectRatio: 1,
+    padding: 0,
+  };
+
+  // --- Configure context + resize ---
+  let currentWidth = 0;
+  let currentHeight = 0;
+
+  function configureCanvas() {
+    const container = canvas.parentElement;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    if (w === 0 || h === 0) return;
+    const dpr = Math.min(window.devicePixelRatio, 2);
+    const newW = Math.floor(w * dpr);
+    const newH = Math.floor(h * dpr);
+    if (newW === currentWidth && newH === currentHeight) return;
+    currentWidth = newW;
+    currentHeight = newH;
+    canvas.width = currentWidth;
+    canvas.height = currentHeight;
+    params.aspectRatio = currentWidth / currentHeight;
+    ctx.configure({ device, format, alphaMode: 'premultiplied' });
+  }
+
+  configureCanvas();
+  window.addEventListener('resize', configureCanvas);
+
+  // --- Default texture (colorful gradient) ---
+  const defaultSize = 512;
+  const defaultCanvas = document.createElement('canvas');
+  defaultCanvas.width = defaultSize;
+  defaultCanvas.height = defaultSize;
+  const dctx = defaultCanvas.getContext('2d');
+  const grad = dctx.createLinearGradient(0, 0, defaultSize, defaultSize);
+  grad.addColorStop(0, '#ff006e');
+  grad.addColorStop(0.25, '#8338ec');
+  grad.addColorStop(0.5, '#3a86ff');
+  grad.addColorStop(0.75, '#06d6a0');
+  grad.addColorStop(1, '#ffbe0b');
+  dctx.fillStyle = grad;
+  dctx.fillRect(0, 0, defaultSize, defaultSize);
+  for (let i = 0; i < 30; i++) {
+    const x = Math.random() * defaultSize;
+    const y = Math.random() * defaultSize;
+    const r = 30 + Math.random() * 80;
+    const g2 = dctx.createRadialGradient(x, y, 0, x, y, r);
+    g2.addColorStop(0, `hsla(${Math.random()*360}, 90%, 65%, 0.6)`);
+    g2.addColorStop(1, 'transparent');
+    dctx.fillStyle = g2;
+    dctx.beginPath();
+    dctx.arc(x, y, r, 0, Math.PI * 2);
+    dctx.fill();
+  }
+
+  const defaultBitmap = await createImageBitmap(defaultCanvas);
+
+  // --- Texture ---
+  let textureSize = [defaultSize, defaultSize];
+  let texture = device.createTexture({
+    size: textureSize,
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+  });
+
+  device.queue.copyExternalImageToTexture(
+    { source: defaultBitmap },
+    { texture },
+    textureSize
+  );
+
+  const sampler = device.createSampler({
+    magFilter: 'linear',
+    minFilter: 'linear',
+    addressModeU: 'repeat',
+    addressModeV: 'repeat',
+  });
+
+  // --- Uniform buffer ---
+  const uniformBuffer = device.createBuffer({
+    size: 32,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+
+  // --- WGSL Shader ---
+  const shaderCode = `
+struct Params {
+  segments: f32,
+  rotation: f32,
+  zoom: f32,
+  gridSize: f32,
+  time: f32,
+  rotSpeed: f32,
+  aspectRatio: f32,
+  padding: f32,
+};
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var texSampler: sampler;
+@group(0) @binding(2) var texSource: texture_2d<f32>;
+
+struct VertexOutput {
+  @builtin(position) position: vec4f,
+  @location(0) uv: vec2f,
+};
+
+@vertex
+fn vertexMain(@builtin(vertex_index) vi: u32) -> VertexOutput {
+  var pos = array<vec2f, 6>(
+    vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1),
+    vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1),
+  );
+  var uvs = array<vec2f, 6>(
+    vec2f(0, 1), vec2f(1, 1), vec2f(0, 0),
+    vec2f(0, 0), vec2f(1, 1), vec2f(1, 0),
+  );
+  var out: VertexOutput;
+  out.position = vec4f(pos[vi], 0, 1);
+  out.uv = uvs[vi];
+  return out;
+}
+
+const PI: f32 = 3.14159265359;
+const TAU: f32 = 6.28318530718;
+
+@fragment
+fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {
+  let gridSize = params.gridSize;
+
+  // Grid tiling
+  let cellUV = fract(uv * gridSize);
+
+  // Grid border
+  let border = 0.004;
+  let edgeX = step(cellUV.x, border) + step(1.0 - border, cellUV.x);
+  let edgeY = step(cellUV.y, border) + step(1.0 - border, cellUV.y);
+  let isEdge = min(1.0, edgeX + edgeY);
+
+  // Center
+  var p = cellUV - vec2f(0.5);
+
+  // Polar coordinates
+  let r = length(p);
+  var theta = atan2(p.y, p.x);
+
+  // Apply rotation
+  theta = theta + params.rotation;
+
+  // Kaleidoscope fold
+  let segAngle = TAU / params.segments;
+  // fmod for float: x - y * floor(x / y)
+  theta = theta - segAngle * floor(theta / segAngle);
+
+  // Mirror within segment
+  if (theta > segAngle * 0.5) {
+    theta = segAngle - theta;
+  }
+
+  // Back to cartesian
+  var sampleUV = vec2f(r * cos(theta), r * sin(theta));
+
+  // Zoom
+  sampleUV = sampleUV / params.zoom;
+
+  // Remap to 0..1
+  sampleUV = sampleUV + vec2f(0.5);
+
+  // Sample
+  let color = textureSample(texSource, texSampler, sampleUV);
+
+  // Grid lines
+  let lineColor = vec4f(0, 0, 0, 1);
+  let finalColor = mix(color, lineColor, isEdge * 0.6 * step(1.5, gridSize));
+
+  return finalColor;
+}
+`;
+
+  const shaderModule = device.createShaderModule({ code: shaderCode });
+
+  // Check compilation
+  const compilationInfo = await shaderModule.getCompilationInfo();
+  for (const msg of compilationInfo.messages) {
+    console.error('Shader:', msg.type, msg.message, 'line', msg.lineNum);
+  }
+
+  // --- Pipeline ---
+  const bindGroupLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT | GPUShaderStage.VERTEX, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+    ],
+  });
+
+  const pipelineLayout = device.createPipelineLayout({
+    bindGroupLayouts: [bindGroupLayout],
+  });
+
+  const pipeline = device.createRenderPipeline({
+    layout: pipelineLayout,
+    vertex: {
+      module: shaderModule,
+      entryPoint: 'vertexMain',
+    },
+    fragment: {
+      module: shaderModule,
+      entryPoint: 'fragmentMain',
+      targets: [{ format }],
+    },
+    primitive: { topology: 'triangle-list' },
+  });
+
+  let bindGroup = device.createBindGroup({
+    layout: bindGroupLayout,
+    entries: [
+      { binding: 0, resource: { buffer: uniformBuffer } },
+      { binding: 1, resource: sampler },
+      { binding: 2, resource: texture.createView() },
+    ],
+  });
+
+  function rebuildBindGroup() {
+    bindGroup = device.createBindGroup({
+      layout: bindGroupLayout,
+      entries: [
+        { binding: 0, resource: { buffer: uniformBuffer } },
+        { binding: 1, resource: sampler },
+        { binding: 2, resource: texture.createView() },
+      ],
+    });
+  }
+
+  // --- Camera ---
+  const video = document.getElementById('cameraPreview');
+  let cameraReady = false;
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+    });
+    video.srcObject = stream;
+    await video.play();
+    cameraReady = true;
+  } catch (e) {
+    console.warn('Camera not available:', e);
+    video.style.display = 'none';
+  }
+
+  // --- Capture ---
+  const captureCanvas = document.createElement('canvas');
+  const captureCtx = captureCanvas.getContext('2d');
+
+  document.getElementById('captureBtn').addEventListener('click', () => {
+    if (!cameraReady) return;
+
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    captureCanvas.width = w;
+    captureCanvas.height = h;
+    captureCtx.drawImage(video, 0, 0, w, h);
+
+    createImageBitmap(captureCanvas).then(bitmap => {
+      texture.destroy();
+      textureSize = [w, h];
+      texture = device.createTexture({
+        size: textureSize,
+        format: 'rgba8unorm',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+      device.queue.copyExternalImageToTexture(
+        { source: bitmap },
+        { texture },
+        textureSize
+      );
+      rebuildBindGroup();
+    });
+  });
+
+  // --- UI Controls ---
+  function setupBtnGroup(containerId, callback) {
+    const container = document.getElementById(containerId);
+    container.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        container.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        callback(parseFloat(btn.dataset.value));
+      });
+    });
+  }
+
+  setupBtnGroup('segmentBtns', v => { params.segments = v; });
+  setupBtnGroup('gridBtns', v => { params.gridSize = v; });
+
+  const rotSpeedSlider = document.getElementById('rotSpeed');
+  const rotSpeedVal = document.getElementById('rotSpeedVal');
+  rotSpeedSlider.addEventListener('input', () => {
+    params.rotSpeed = parseFloat(rotSpeedSlider.value);
+    rotSpeedVal.textContent = params.rotSpeed.toFixed(2);
+  });
+
+  const zoomSlider = document.getElementById('zoom');
+  const zoomVal = document.getElementById('zoomVal');
+  zoomSlider.addEventListener('input', () => {
+    params.zoom = parseFloat(zoomSlider.value);
+    zoomVal.textContent = params.zoom.toFixed(2);
+  });
+
+  document.getElementById('resetBtn').addEventListener('click', () => {
+    params.segments = 6;
+    params.gridSize = 3;
+    params.rotSpeed = 0.3;
+    params.zoom = 1.0;
+    params.time = 0;
+
+    document.querySelectorAll('#segmentBtns button').forEach(b => {
+      b.classList.toggle('active', b.dataset.value === '6');
+    });
+    document.querySelectorAll('#gridBtns button').forEach(b => {
+      b.classList.toggle('active', b.dataset.value === '3');
+    });
+    rotSpeedSlider.value = 0.3;
+    rotSpeedVal.textContent = '0.30';
+    zoomSlider.value = 1;
+    zoomVal.textContent = '1.00';
+  });
+
+  // --- Render loop ---
+  const startTime = performance.now();
+
+  function render() {
+    requestAnimationFrame(render);
+
+    // Check for resize
+    configureCanvas();
+
+    if (currentWidth === 0 || currentHeight === 0) return;
+
+    const now = performance.now();
+    params.time = (now - startTime) / 1000;
+    params.rotation = params.time * params.rotSpeed;
+
+    const data = new Float32Array([
+      params.segments,
+      params.rotation,
+      params.zoom,
+      params.gridSize,
+      params.time,
+      params.rotSpeed,
+      params.aspectRatio,
+      params.padding,
+    ]);
+    device.queue.writeBuffer(uniformBuffer, 0, data);
+
+    const commandEncoder = device.createCommandEncoder();
+    const textureView = ctx.getCurrentTexture().createView();
+
+    const renderPass = commandEncoder.beginRenderPass({
+      colorAttachments: [{
+        view: textureView,
+        clearValue: { r: 0, g: 0, b: 0, a: 1 },
+        loadOp: 'clear',
+        storeOp: 'store',
+      }],
+    });
+
+    renderPass.setPipeline(pipeline);
+    renderPass.setBindGroup(0, bindGroup);
+    renderPass.draw(6);
+    renderPass.end();
+
+    device.queue.submit([commandEncoder.finish()]);
+  }
+
+  requestAnimationFrame(render);
+
+  console.log('MIRROR GRID: WebGPU initialized successfully');
+})();
+</script>
+</body>
+</html>
